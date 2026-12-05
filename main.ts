@@ -1,15 +1,17 @@
-// Voidfarer — a best-space-exploration-game-20261204-1200 entry (Node 22,
+// Voidfarer v2 — a best-space-exploration-game-20261204-1200 entry (Node 22,
 // standard library only): the game is this directory's game/ folder, plain
 // static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in.
 // It copies game/ and screenshots/ from beside this file to /output and
 // writes /output/dossier.json, the summary the judge reads, with the
 // vendored make.fun library. Voidfarer is an original space exploration
-// game: pilot the survey ship Kestrel across 12 star systems and 37 bodies,
-// scan worlds, mine Helium-3, Titanium, Xenocrystal and Water Ice, take
-// missions from station boards, survive pirates and flares, and chart every
-// system to complete the Grand Survey. Put your 3 or 4 PNG or JPEG
-// screenshots in screenshots/ (the first by name is the cover) and run it.
+// game: pilot the survey ship Kestrel across 24 star systems and 73 bodies,
+// scan worlds, mine Helium-3, Titanium, Xenocrystal, Water Ice, Dark Matter
+// and Alien Alloy, take 24 missions from station boards (including two
+// multi-step chains), earn standing with three factions, upgrade six ship
+// systems, survive pirates, wormholes and flares, and chart every system to
+// complete the Grand Survey. Put your 3 or 4 PNG or JPEG screenshots in
+// screenshots/ (the first by name is the cover) and run it.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:

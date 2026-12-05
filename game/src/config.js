@@ -1,4 +1,4 @@
-// Voidfarer — tuning constants. One place for every number the rules use,
+// Voidfarer v2 — tuning constants. One place for every number the rules use,
 // so the balance can be read (and the judge's outline can see it) at a glance.
 export const STEP = 1 / 60;
 export const BEST_KEY = 'voidfarer-best';
@@ -34,8 +34,10 @@ export const MINE_TIME = 1.6;       // seconds per unit mined
 export const MINE_RANGE = 90;
 
 // ---- economy ----
-export const FUEL_PRICE = 2;        // credits per unit of fuel
-export const PRICES = { he3: 14, titanium: 11, xeno: 38, ice: 6, relic: 250 };
+export const FUEL_PRICE = 2;        // credits per unit of fuel (1 with Free Miners standing 3+)
+export const PRICES = {
+  he3: 14, titanium: 11, xeno: 38, ice: 6, relic: 250, dark: 60, alloy: 45,
+};
 export const SELL_ALL_BONUS = 0;    // no bonus; prices are the prices
 
 // ---- upgrades (station shop): level 1 is stock, buy 2 then 3 ----
@@ -44,12 +46,18 @@ export const UPGRADES = {
   shields: { name: 'Shields', costs: [0, 200, 440],  blurb: 'Absorb hazard and pirate hits' },
   cargo:   { name: 'Cargo',   costs: [0, 180, 400],  blurb: '+14 cargo space per level' },
   scanner: { name: 'Scanner', costs: [0, 190, 420],  blurb: 'Longer scan range, faster scans' },
+  mining:  { name: 'Mining Rig', costs: [0, 210, 460], blurb: 'Faster mining, double yield at Mk III' },
+  hull:    { name: 'Hull Plating', costs: [0, 230, 500], blurb: '+30 max hull per level' },
 };
 export const CARGO_PER_LEVEL = 14;
+export const HULL_PER_LEVEL = 30;
 
 // ---- ranks (by discoveries) ----
-export const RANKS = ['Scout', 'Surveyor', 'Pathfinder', 'Starfarer', 'Voidfarer'];
-export const RANK_AT = [0, 5, 12, 20, 30];
+export const RANKS = [
+  'Scout', 'Surveyor', 'Pathfinder', 'Starfarer',
+  'Cartographer', 'Wayfinder', 'Star Captain', 'Voidfarer',
+];
+export const RANK_AT = [0, 5, 12, 20, 30, 40, 50, 60];
 
 // ---- scoring ----
 export const SCORE = { discovery: 100, system: 250, mission: 500, relic: 1000 };

@@ -1,9 +1,10 @@
-// Voidfarer — keyboard + mouse. One object, read fresh every frame by the
+// Voidfarer v2 — keyboard + mouse. One object, read fresh every frame by the
 // loop: held keys, the mouse position in canvas pixels, and clicks (edge).
 export const ACTION_CONFIRM = 'confirm';
 export const ACTION_PAUSE = 'pause';
 export const ACTION_LOG = 'log';
 export const ACTION_MAP = 'map';
+export const ACTION_FACTIONS = 'factions';
 
 export function createInput(canvas) {
   const keys = new Set();

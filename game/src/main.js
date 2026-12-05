@@ -1,8 +1,8 @@
-// Voidfarer — boot and the one loop: input is read every frame, the world
+// Voidfarer v2 — boot and the one loop: input is read every frame, the world
 // advances in fixed 1/60 s steps (several in a slow frame, none in a fast
 // one), and the renderer paints what is there. The game moves between six
 // screens: title, star map, system flight, station, game over and victory,
-// with a discovery log overlay and travel-event modals on top.
+// with a discovery log overlay, a faction panel and travel-event modals on top.
 //
 // ?seed=N fixes the galaxy. ?shot=start|map|play|station|end (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
@@ -35,6 +35,10 @@ const world = createWorld(createRandom(seed));
 const renderer = createRenderer(canvas);
 const audio = createAudio();
 const pilot = createAutopilot(world);
+
+// A read-only handle for headless checks and the autopilot test page: the
+// live smoke test reads fuel, screen and discoveries through it.
+window.__voidfarer = world;
 
 function fitCanvas() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -70,18 +74,24 @@ function saveBest(value) {
 world.reset();
 world.state.best = readBest();
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  world.state.best = readBest();
-  const ui = {
+function makeUi() {
+  return {
     mouse: { x: -1, y: -1 },
     showLog: false,
+    showFactions: false,
     paused: false,
     fuelCost: (id) => world.fuelCost(world.state.systemId, id),
     travelDays: (a, b) => world.travelDays(a, b),
     scanRange: () => world.scanRange(),
+    fuelPrice: () => world.fuelPrice(),
     upgrades: UPGRADES,
   };
+}
+
+function runShot(name) {
+  const scene = stageShot(name, world);
+  world.state.best = readBest();
+  const ui = makeUi();
   // Paint synchronously, twice, so a headless screenshot taken right after
   // load catches the finished frame (a rAF loop may not have run yet).
   fitCanvas();
@@ -103,11 +113,15 @@ function runAutopilotTest() {
       discoveries: s.discoveries,
       systemsCharted: s.systemsCharted,
       missionsDone: Object.values(s.missions).filter((m) => m === 'done').length,
+      missionsTotal: Object.keys(s.missions).length,
+      rep: { ...s.rep },
+      upgrades: { ...s.upgrades },
       score: s.score,
       credits: s.credits,
       fuel: Math.floor(s.fuel),
       hull: Math.floor(s.hull),
       cargo: Object.values(s.cargo).reduce((a, b) => a + b, 0),
+      mined: { ...s.mined },
       kills: s.kills,
       logEntries: s.log.length,
       reason: s.gameOverReason || '',
@@ -144,13 +158,7 @@ function runAutopilotTest() {
       }
       window.__testDone = true;
       // One paint so a screenshot of the test page shows the ending too.
-      renderer.draw(s, world, {
-        mouse: { x: -1, y: -1 }, showLog: false, paused: false,
-        fuelCost: (id) => world.fuelCost(s.systemId, id),
-        travelDays: (a, b) => world.travelDays(a, b),
-        scanRange: () => world.scanRange(),
-        upgrades: UPGRADES,
-      }, 1);
+      renderer.draw(s, world, makeUi(), 1);
       return;
     }
     report({ steps, extra: { done: false } });
@@ -171,6 +179,7 @@ function runGame() {
   const input = createInput(canvas);
   let best = readBest();
   let showLog = false;
+  let showFactions = false;
   let paused = false;
   let accumulator = 0;
   let last = performance.now();
@@ -210,9 +219,13 @@ function runGame() {
     const s = world.state;
     const g = screenToGame(click.x, click.y);
     const buttons = renderer.buttons;
-    // Log overlay: a click outside it closes it.
+    // Overlays: a click outside the panel closes it.
     if (showLog && !(g.x >= 700 && g.x <= 1240 && g.y >= 60 && g.y <= 660)) {
       showLog = false;
+      return;
+    }
+    if (showFactions && !(g.x >= 340 && g.x <= 940 && g.y >= 110 && g.y <= 550)) {
+      showFactions = false;
       return;
     }
     for (const b of buttons) {
@@ -229,6 +242,7 @@ function runGame() {
       else if (kind === 'mine') { announce('Hold M near the body to mine it.'); }
       else if (kind === 'dock') { world.dock(); }
       else if (kind === 'map') { s.screen = SCREEN_MAP; }
+      else if (kind === 'factions') { showFactions = true; showLog = false; }
       else if (kind === 'fuel10') { world.buyFuel(10); }
       else if (kind === 'fuelFull') { world.buyFuel(100); }
       else if (kind === 'repair') { world.repair(100); }
@@ -257,10 +271,12 @@ function runGame() {
       }
     }
     if (input.consume('Escape')) {
-      if (s.screen === SCREEN_SYSTEM || s.screen === SCREEN_MAP) paused = !paused;
-      else if (showLog) showLog = false;
+      if (showLog) showLog = false;
+      else if (showFactions) showFactions = false;
+      else if (s.screen === SCREEN_SYSTEM || s.screen === SCREEN_MAP) paused = !paused;
     }
-    if (input.consume('l')) showLog = !showLog;
+    if (input.consume('l')) { showLog = !showLog; if (showLog) showFactions = false; }
+    if (input.consume('r')) { showFactions = !showFactions; if (showFactions) showLog = false; }
     if (input.consume('n')) audio.toggleMute();
     if (input.consume('q') && s.screen === SCREEN_SYSTEM) s.screen = SCREEN_MAP;
     if (input.consume('f') && s.screen === SCREEN_SYSTEM) world.dock();
@@ -302,15 +318,12 @@ function runGame() {
     if (s.score !== lastScore) lastScore = s.score;
     if ((s.screen === SCREEN_OVER || s.screen === SCREEN_WIN) && s.best !== best) endRun();
 
-    renderer.draw(s, world, {
-      mouse: screenToGame(input.mouseX, input.mouseY),
-      showLog,
-      paused,
-      fuelCost: (id) => world.fuelCost(s.systemId, id),
-      travelDays: (a, b) => world.travelDays(a, b),
-      scanRange: () => world.scanRange(),
-      upgrades: UPGRADES,
-    }, now / 1000);
+    const ui = makeUi();
+    ui.mouse = screenToGame(input.mouseX, input.mouseY);
+    ui.showLog = showLog;
+    ui.showFactions = showFactions;
+    ui.paused = paused;
+    renderer.draw(s, world, ui, now / 1000);
     input.endFrame();
   }
   requestAnimationFrame(frame);

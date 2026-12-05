@@ -1,15 +1,16 @@
-// Voidfarer — the simulation: one pure state machine. No DOM here, so the
+// Voidfarer v2 — the simulation: one pure state machine. No DOM here, so the
 // same file runs in the browser and in a Node test. The world advances in
 // fixed 1/60 s steps; travel, scanning, mining, trade, missions, events,
-// pirates and ranks all live here. Rendering only reads `state`.
+// pirates, ranks and faction standing all live here. Rendering only reads `state`.
 import {
   BOLT_COOLDOWN, BOLT_SPEED, CARGO_MAX, CARGO_PER_LEVEL, DAYS_PER_100,
-  EVENT_CHANCE, FUEL_MAX, FUEL_PER_100, FUEL_PRICE, HULL_MAX, MINE_RANGE,
-  MINE_TIME, PIRATE_BOUNTY, PIRATE_HULL_HIT, PRICES, RANK_AT, RANKS, SCORE,
-  SCAN_BASE_RANGE, SCAN_RANGE_PER_LEVEL, SCAN_TIME, SHIP, UPGRADES,
+  EVENT_CHANCE, FUEL_MAX, FUEL_PER_100, FUEL_PRICE, HULL_MAX, HULL_PER_LEVEL,
+  MINE_RANGE, MINE_TIME, PIRATE_BOUNTY, PIRATE_HULL_HIT, PRICES, RANK_AT,
+  RANKS, SCORE, SCAN_BASE_RANGE, SCAN_RANGE_PER_LEVEL, SCAN_TIME, SHIP, UPGRADES,
 } from './config.js';
 import {
-  MISSIONS, RESOURCE_NAMES, SYSTEMS, TRAVEL_EVENTS, bodyById, systemById, totalBodies,
+  FACTIONS, MISSIONS, RESOURCE_NAMES, SYSTEMS, TRAVEL_EVENTS, bodyById,
+  factionById, systemById, totalBodies,
 } from './data.js';
 
 export const SCREENS = ['title', 'map', 'system', 'station', 'over', 'win'];
@@ -46,9 +47,11 @@ export function createWorld(rng) {
       credits: 150,
       fuel: FUEL_MAX,
       hull: HULL_MAX,
-      cargo: { he3: 0, titanium: 0, xeno: 0, ice: 0, relic: 0 },
+      hullMax: HULL_MAX,
+      cargo: { he3: 0, titanium: 0, xeno: 0, ice: 0, relic: 0, dark: 0, alloy: 0 },
       cargoMax: CARGO_MAX,
-      upgrades: { engine: 1, shields: 1, cargo: 1, scanner: 1 },
+      upgrades: { engine: 1, shields: 1, cargo: 1, scanner: 1, mining: 1, hull: 1 },
+      rep: { survey: 0, miners: 0, choir: 0 },
       systemId: 'hearthgate',
       ship: { x: 560, y: 0, vx: 0, vy: 0, angle: -Math.PI / 2 },
       systems,
@@ -56,7 +59,7 @@ export function createWorld(rng) {
       systemsCharted: 0,
       score: 0,
       missions: Object.fromEntries(MISSIONS.map((m) => [m.id, 'available'])),
-      mined: { he3: 0, titanium: 0, xeno: 0, ice: 0, relic: 0 },
+      mined: { he3: 0, titanium: 0, xeno: 0, ice: 0, relic: 0, dark: 0, alloy: 0 },
       log: [],
       message: 'Welcome aboard the Kestrel, Captain.',
       scan: null,      // { bodyId, progress }
@@ -82,7 +85,24 @@ export function createWorld(rng) {
 
   function cargoUsed() {
     const c = world.state.cargo;
-    return c.he3 + c.titanium + c.xeno + c.ice + c.relic;
+    return c.he3 + c.titanium + c.xeno + c.ice + c.relic + c.dark + c.alloy;
+  }
+
+  // Free Miners standing 3+ halves the fuel price at every station.
+  function fuelPrice() {
+    return world.state.rep.miners >= 3 ? 1 : FUEL_PRICE;
+  }
+
+  // Survey Office standing 3+ makes scans 25% faster.
+  function scanRate() {
+    const s = world.state;
+    const base = 1 + 0.5 * (s.upgrades.scanner - 1);
+    return s.rep.survey >= 3 ? base * 1.25 : base;
+  }
+
+  // Mining Rig levels mine faster; Mk III pulls a second unit per cycle.
+  function mineRate() {
+    return 1 + 0.5 * (world.state.upgrades.mining - 1);
   }
 
   function fuelCost(fromId, toId) {
@@ -146,6 +166,28 @@ export function createWorld(rng) {
 
   function missionById(id) { return MISSIONS.find((m) => m.id === id); }
 
+  // A mission pays out: faction standing +1, and a 25% bonus once that
+  // faction's standing reaches 3. One helper for every completion path.
+  function completeMission(m) {
+    const s = world.state;
+    if (s.missions[m.id] === 'done') return false;
+    s.missions[m.id] = 'done';
+    let reward = m.reward;
+    if (m.faction) {
+      s.rep[m.faction] = (s.rep[m.faction] || 0) + 1;
+      if (s.rep[m.faction] >= 3) {
+        reward += Math.round(m.reward * 0.25);
+        log(`${factionById(m.faction).name} standing ${s.rep[m.faction]} — trusted client bonus +25%.`);
+      }
+      log(`${factionById(m.faction).name} standing is now ${s.rep[m.faction]}.`);
+    }
+    s.credits += reward;
+    s.score += SCORE.mission;
+    log(`Mission complete: ${m.title} (+${reward} credits).`);
+    say(`Mission complete: ${m.title}! +${reward} credits.`);
+    return true;
+  }
+
   function checkMissions() {
     const s = world.state;
     for (const m of MISSIONS) {
@@ -158,11 +200,7 @@ export function createWorld(rng) {
       } else if (m.kind === 'chartSystem') done = isSystemCharted(m.system);
       else if (m.kind === 'grand') done = SYSTEMS.every((sys) => isSystemCharted(sys.id));
       if (done) {
-        s.missions[m.id] = 'done';
-        s.credits += m.reward;
-        s.score += SCORE.mission;
-        log(`Mission complete: ${m.title} (+${m.reward} credits).`);
-        say(`Mission complete: ${m.title}! +${m.reward} credits.`);
+        completeMission(m);
         if (m.kind === 'grand') winGame();
       }
     }
@@ -172,7 +210,7 @@ export function createWorld(rng) {
     const s = world.state;
     s.screen = 'win';
     s.score += s.credits;
-    log('The Grand Survey is complete. All 12 systems charted.');
+    log('The Grand Survey is complete. All 24 systems charted.');
     say('The Grand Survey is complete!');
   }
 
@@ -256,7 +294,7 @@ export function createWorld(rng) {
     if (!ev) return;
     const choice = ev.choices[choiceIndex];
     if (!choice) return;
-    const toId = s.pendingTravel;
+    let toId = s.pendingTravel;
     const apply = {
       fight() {
         // Shields decide it; a weak ship takes a beating but usually wins.
@@ -288,7 +326,7 @@ export function createWorld(rng) {
         log(`Salvaged the derelict: +${gain} credits of parts and cargo.`);
         say(`Salvage paid off: +${gain} credits.`);
       },
-      leave() { log('Left the wreck to the dark.'); say('Left it drifting.'); },
+      leave() { log('Left it behind.'); say('Left it behind.'); },
       buyFuel() {
         if (s.credits >= 45) { s.credits -= 45; s.fuel = Math.min(FUEL_MAX, s.fuel + 30); log('Bought 30 fuel from the trader for 45 credits.'); say('Bought 30 fuel.'); }
         else { log('The trader shrugged and moved on — not enough credits.'); say('Not enough credits for the trader.'); }
@@ -303,8 +341,75 @@ export function createWorld(rng) {
       log() { s.score += 50; log('Logged the anomaly ping for the survey archive.'); say('Ping logged for the archive. +50 score.'); },
       push() { applyDamage(9, 'Micrometeorite shower'); },
       weave() { s.day += 1; log('Wove through the shower slowly. No damage, a day lost.'); say('Wove through safely. +1 day.'); },
+      harbour() {
+        s.rep.miners += 1;
+        s.day += 1;
+        s.credits += 60;
+        log(`Gave the stowaway a berth. They worked a shift and paid 60 credits. Free Miners standing ${s.rep.miners}.`);
+        say('The stowaway works a shift. +60 credits, Free Miners +1.');
+      },
+      report() {
+        s.rep.survey += 1;
+        s.credits += 80;
+        log(`Reported the stowaway at the next port: +80 credits. Survey Office standing ${s.rep.survey}.`);
+        say('Stowaway reported. +80 credits, Survey Office +1.');
+      },
+      wake() {
+        s.discoveries += 1;
+        s.score += SCORE.discovery;
+        log('Woke the derelict intelligence. It told you where three lost ships went down. Discovery logged.');
+        say('Discovery! The old AI remembers everything.');
+        checkRank();
+      },
+      core() {
+        const gain = 120;
+        s.credits += gain;
+        log(`Stripped the derelict's memory core: +${gain} credits of black-market parts.`);
+        say(`Memory core sold: +${gain} credits.`);
+      },
+      buyDark() {
+        if (s.credits >= 150 && cargoUsed() + 3 <= s.cargoMax) {
+          s.credits -= 150; s.cargo.dark += 3; s.mined.dark += 3;
+          log('Black-market deal: 3 Dark Matter for 150 credits. No questions asked.');
+          say('Bought 3 Dark Matter. No questions asked.');
+        } else { log('The black-market trader laughed and moved on.'); say('Could not make the deal.'); }
+      },
+      buyAlloy() {
+        if (s.credits >= 120 && cargoUsed() + 3 <= s.cargoMax) {
+          s.credits -= 120; s.cargo.alloy += 3; s.mined.alloy += 3;
+          log('Black-market deal: 3 Alien Alloy for 120 credits. No questions asked.');
+          say('Bought 3 Alien Alloy. No questions asked.');
+        } else { log('The black-market trader laughed and moved on.'); say('Could not make the deal.'); }
+      },
+      rideHole() {
+        // A wormhole throws the ship to a far system, free of fuel.
+        const far = SYSTEMS.filter((sys) => sys.id !== s.systemId && sys.id !== toId);
+        const dest = rng.pick(far);
+        s.day += 1;
+        log(`Rode the wormhole to ${dest.name} — a free jump, a day lost, and a story to tell.`);
+        say(`The wormhole spat you out at ${dest.name}!`);
+        return dest.id;
+      },
+      answer() {
+        s.fuel = Math.max(0, s.fuel - 10);
+        s.credits += 150;
+        s.rep.survey += 1;
+        log(`Answered the distress beacon: rescued a survivor, +150 credits. Survey Office standing ${s.rep.survey}.`);
+        say('Survivor rescued! +150 credits, Survey Office +1.');
+      },
+      harvest() {
+        const room = s.cargoMax - cargoUsed();
+        const n = Math.min(3, room);
+        if (n > 0) {
+          s.cargo.ice += n; s.mined.ice += n;
+          log(`Harvested the comet's coma: +${n} Water Ice.`);
+          say(`Comet ice harvested: +${n} Water Ice.`);
+        } else { log('The comet passed — the hold was full.'); say('Hold full; the comet passed by.'); }
+      },
+      rideTail() { s.score += 40; log('Rode the comet’s tail through the dark. Beautiful, and worth 40 score.'); say('Rode the comet’s tail. +40 score.'); },
     };
-    apply[choice.effect]?.();
+    const redirected = apply[choice.effect]?.();
+    if (typeof redirected === 'string') toId = redirected;
     s.event = null;
     checkMissions();
     if (s.screen !== 'over') arrive(toId);
@@ -389,7 +494,7 @@ export function createWorld(rng) {
     const s = world.state;
     const room = Math.floor(FUEL_MAX - s.fuel);
     const n = Math.min(amount, room);
-    const cost = n * FUEL_PRICE;
+    const cost = n * fuelPrice();
     if (n <= 0) { say('Fuel tanks are full.'); return false; }
     if (s.credits < cost) { say(`Fuel costs ${cost} credits — you have ${s.credits}.`); return false; }
     s.credits -= cost;
@@ -400,7 +505,7 @@ export function createWorld(rng) {
 
   function repair(amount) {
     const s = world.state;
-    const room = Math.floor(HULL_MAX - s.hull);
+    const room = Math.floor(s.hullMax - s.hull);
     const n = Math.min(amount, room);
     const cost = Math.ceil(n / 2);
     if (n <= 0) { say('Hull is already at full strength.'); return false; }
@@ -411,15 +516,17 @@ export function createWorld(rng) {
     return true;
   }
 
-  function sellCargo() {
+  // `keep` names resources to hold back — the autopilot keeps mission cargo
+  // in the hold instead of selling it before a delivery is ready.
+  function sellCargo(keep = []) {
     const s = world.state;
     let gain = 0;
     for (const [key, n] of Object.entries(s.cargo)) {
-      if (n > 0) { gain += n * PRICES[key]; s.cargo[key] = 0; }
+      if (n > 0 && !keep.includes(key)) { gain += n * PRICES[key]; s.cargo[key] = 0; }
     }
     if (gain <= 0) { say('Cargo hold is empty — nothing to sell.'); return false; }
     s.credits += gain;
-    log(`Sold the hold for ${gain} credits.`);
+    log(`Sold the hold for ${gain} credits${keep.length ? ` (kept ${keep.map((k) => RESOURCE_NAMES[k]).join(', ')} for a delivery)` : ''}.`);
     say(`Sold cargo: +${gain} credits.`);
     return true;
   }
@@ -433,17 +540,36 @@ export function createWorld(rng) {
     s.credits -= cost;
     s.upgrades[key] = level + 1;
     if (key === 'cargo') s.cargoMax = CARGO_MAX + CARGO_PER_LEVEL * (level);
+    if (key === 'hull') {
+      s.hullMax = HULL_MAX + HULL_PER_LEVEL * (level);
+      s.hull = Math.min(s.hullMax, s.hull + HULL_PER_LEVEL);
+    }
     log(`Installed ${UPGRADES[key].name} Mk ${level + 1} for ${cost} credits.`);
     say(`${UPGRADES[key].name} Mk ${level + 1} installed!`);
     return true;
   }
 
+  // A mission can be taken only when its chain step is done and the captain
+  // holds the standing its faction asks for.
   function acceptMission(id) {
     const s = world.state;
-    if (s.missions[id] !== 'available') return false;
+    const m = missionById(id);
+    if (!m || s.missions[id] !== 'available') return false;
+    if (m.requires && s.missions[m.requires] !== 'done') {
+      say(`${m.title} needs ${missionById(m.requires).title} finished first.`);
+      return false;
+    }
+    if (m.needsStanding) {
+      for (const [f, need] of Object.entries(m.needsStanding)) {
+        if ((s.rep[f] || 0) < need) {
+          say(`${m.title} needs ${factionById(f).name} standing ${need} — you hold ${s.rep[f] || 0}.`);
+          return false;
+        }
+      }
+    }
     s.missions[id] = 'active';
-    log(`Mission accepted: ${missionById(id).title}.`);
-    say(`Mission accepted: ${missionById(id).title}.`);
+    log(`Mission accepted: ${m.title}.`);
+    say(`Mission accepted: ${m.title}.`);
     checkMissions();
     return true;
   }
@@ -454,11 +580,7 @@ export function createWorld(rng) {
     if (!m || m.kind !== 'deliver' || s.missions[id] !== 'active') return false;
     if (s.cargo[m.res] < m.n) { say(`You need ${m.n} ${RESOURCE_NAMES[m.res]} — you carry ${s.cargo[m.res]}.`); return false; }
     s.cargo[m.res] -= m.n;
-    s.missions[id] = 'done';
-    s.credits += m.reward;
-    s.score += SCORE.mission;
-    log(`Mission complete: ${m.title} (+${m.reward} credits).`);
-    say(`Delivered! ${m.title} complete. +${m.reward} credits.`);
+    completeMission(m);
     return true;
   }
 
@@ -535,8 +657,7 @@ export function createWorld(rng) {
       const st = s.systems[s.systemId].bodies[near.body.id];
       if (!st.scanned) {
         if (!s.scan || s.scan.bodyId !== near.body.id) s.scan = { bodyId: near.body.id, progress: 0 };
-        const rate = 1 + 0.5 * (s.upgrades.scanner - 1);
-        s.scan.progress += (dt * rate) / SCAN_TIME;
+        s.scan.progress += (dt * scanRate()) / SCAN_TIME;
         if (s.scan.progress >= 1) completeScan(near.body);
       } else {
         s.scan = null;
@@ -550,7 +671,7 @@ export function createWorld(rng) {
       const st = s.systems[s.systemId].bodies[near.body.id];
       if (st.remaining > 0 && cargoUsed() < s.cargoMax) {
         if (!s.mine || s.mine.bodyId !== near.body.id) s.mine = { bodyId: near.body.id, progress: 0 };
-        s.mine.progress += dt / MINE_TIME;
+        s.mine.progress += (dt * mineRate()) / MINE_TIME;
         if (s.mine.progress >= 1) extractUnit(near.body);
       } else {
         s.mine = null;
@@ -666,6 +787,11 @@ export function createWorld(rng) {
       s.score += 150;
       log(`A relic-class find. The survey office will want this one.`);
     }
+    // Choir Keepers standing 3+: relic and anomaly scans pay +250 score.
+    if ((body.kind === 'relic' || body.kind === 'anomaly') && s.rep.choir >= 3) {
+      s.score += 250;
+      log('The Choir Keepers pay a bonus for relic and anomaly finds. +250 score.');
+    }
     if (isSystemCharted(s.systemId)) {
       s.systemsCharted += 1;
       s.score += SCORE.system;
@@ -686,13 +812,16 @@ export function createWorld(rng) {
     let roll = rng.next() * total;
     let picked = keys[0];
     for (const k of keys) { roll -= body.res[k]; if (roll <= 0) { picked = k; break; } }
-    st.remaining -= 1;
+    // Mining Rig Mk III pulls a second unit from the same body per cycle.
+    let units = 1;
+    if (s.upgrades.mining >= 3 && st.remaining > 1 && cargoUsed() + 1 < s.cargoMax) units = 2;
+    st.remaining -= units;
     s.mine = null;
-    s.cargo[picked] += 1;
-    s.mined[picked] += 1;
+    s.cargo[picked] += units;
+    s.mined[picked] += units;
     s.day += 0.1;
-    log(`Mined 1 ${RESOURCE_NAMES[picked]} on ${body.name} (${st.remaining} units left).`);
-    say(`Mined 1 ${RESOURCE_NAMES[picked]}. Hold ${cargoUsed()}/${s.cargoMax}.`);
+    log(`Mined ${units} ${RESOURCE_NAMES[picked]} on ${body.name} (${st.remaining} units left).`);
+    say(`Mined ${units} ${RESOURCE_NAMES[picked]}. Hold ${cargoUsed()}/${s.cargoMax}.`);
     checkMissions();
   }
 
@@ -704,6 +833,7 @@ export function createWorld(rng) {
     reset, startGame, selectSystem, travel, resolveEvent, arrive,
     dock, undock, rescue, buyFuel, repair, sellCargo, buyUpgrade, acceptMission, turnInDeliver,
     step, bodyPos, nearestBody, fuelCost, travelDays, scanRange, cargoUsed,
+    fuelPrice, scanRate, mineRate, completeMission,
     checkMissions, rankIndex, isSystemCharted,
     totalBodies: totalBodies(),
     log, say,

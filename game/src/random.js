@@ -1,4 +1,4 @@
-// Voidfarer — a small seeded RNG (mulberry32) so a seed always replays the
+// Voidfarer v2 — a small seeded RNG (mulberry32) so a seed always replays the
 // same galaxy, the same travel events and the same pirate behaviour.
 export function createRandom(seed) {
   let a = seed >>> 0;

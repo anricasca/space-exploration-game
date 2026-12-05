@@ -1,4 +1,4 @@
-// Voidfarer — all sound is synthesised with WebAudio: no audio files, no
+// Voidfarer v2 — all sound is synthesised with WebAudio: no audio files, no
 // network. A tiny helper builds short blips, sweeps and chimes on demand.
 // Nothing here runs until the player first interacts (browser policy), and
 // every call is guarded so a headless run never throws.
@@ -51,6 +51,8 @@ export function createAudio() {
     alarm() { tone(220, 0.22, 'sawtooth', 0.07, 180); },
     shot() { tone(880, 0.07, 'square', 0.04, 320); },
     jump() { tone(180, 0.5, 'sine', 0.08, 720); },
+    rankUp() { tone(392, 0.12, 'sine', 0.09); setTimeout(() => tone(523, 0.14, 'sine', 0.09), 120); setTimeout(() => tone(659, 0.22, 'sine', 0.09), 240); },
+    wormhole() { tone(1200, 0.6, 'sine', 0.07, 120); },
     thrust(on) {
       if (muted) on = false;
       const c = ensure();

@@ -1,10 +1,10 @@
-// Voidfarer — every pixel: title, star map, system flight view, station,
-// log, travel events, game over and victory. Canvas 2D, all art procedural
-// (gradients, polygons, glow) — no image files. The loop hands the renderer
-// the world state plus the frame's mouse/click; the renderer returns the
-// clickable buttons it drew, so the loop can answer clicks.
+// Voidfarer v2 — every pixel: title, star map, system flight view, station,
+// log, faction panel, travel events, game over and victory. Canvas 2D, all
+// art procedural (gradients, polygons, glow) — no image files. The loop hands
+// the renderer the world state plus the frame's mouse/click; the renderer
+// returns the clickable buttons it drew, so the loop can answer clicks.
 import { FUEL_PRICE, MAP_H, MAP_W, PRICES, VIEW_H, VIEW_W } from './config.js';
-import { MISSIONS, RESOURCE_NAMES, RESOURCE_COLORS, SYSTEMS, systemById } from './data.js';
+import { FACTIONS, MISSIONS, RESOURCE_NAMES, RESOURCE_COLORS, SYSTEMS, factionById, systemById } from './data.js';
 import { RANKS } from './config.js';
 
 export const SCREEN_TITLE = 'title';
@@ -150,13 +150,13 @@ export function createRenderer(canvas) {
     text(ctx, 'FUEL', 380, 8, 11, MUTED);
     bar(380, 22, 130, 12, state.fuel / 100, state.fuel < 25 ? BAD : '#ffb347', `${Math.floor(state.fuel)}`);
     text(ctx, 'HULL', 530, 8, 11, MUTED);
-    bar(530, 22, 110, 12, state.hull / 100, state.hull < 30 ? BAD : GOOD, `${Math.floor(state.hull)}`);
+    bar(530, 22, 110, 12, state.hull / (state.hullMax || 100), state.hull < 30 ? BAD : GOOD, `${Math.floor(state.hull)}`);
     text(ctx, `CREDITS ${state.credits}`, 660, 15, 13, GOLD, 'left', true);
     const used = Object.values(state.cargo).reduce((a, b) => a + b, 0);
     text(ctx, `CARGO ${used}/${state.cargoMax}`, 800, 15, 13, TEXT, 'left', true);
     text(ctx, `DAY ${Math.floor(state.day)}`, 950, 15, 13, TEXT, 'left', true);
     text(ctx, systemById(state.systemId).name, 1050, 15, 13, ACCENT, 'left', true);
-    text(ctx, 'L log · N mute', 1190, 15, 11, MUTED, 'left');
+    text(ctx, 'L log · R factions · N mute', 1270, 15, 11, MUTED, 'right');
   }
 
   function drawTicker(state) {
@@ -351,16 +351,16 @@ export function createRenderer(canvas) {
   function drawTitle(state, ui) {
     drawBackground(renderer.time);
     text(ctx, 'V O I D F A R E R', VIEW_W / 2, 150, 64, GOLD, 'center', true);
-    text(ctx, 'A survey of twelve stars, thirty-seven worlds, and everything they hide.', VIEW_W / 2, 230, 18, TEXT, 'center');
+    text(ctx, 'A survey of twenty-four stars, seventy-three worlds, and everything they hide.', VIEW_W / 2, 230, 18, TEXT, 'center');
     text(ctx, 'Pilot the survey ship Kestrel. Scan worlds, mine their riches, take missions,', VIEW_W / 2, 262, 15, MUTED, 'center');
-    text(ctx, 'and chart every system to complete the Grand Survey.', VIEW_W / 2, 284, 15, MUTED, 'center');
+    text(ctx, 'earn the trust of three factions, and chart every system to complete the Grand Survey.', VIEW_W / 2, 284, 15, MUTED, 'center');
     const pulse = 0.6 + 0.4 * Math.sin(renderer.time * 3);
     ctx.fillStyle = `rgba(127, 231, 255, ${pulse})`;
     text(ctx, 'CLICK OR PRESS ENTER TO BEGIN', VIEW_W / 2, 350, 20, `rgba(127, 231, 255, ${pulse})`, 'center', true);
     if (state.best > 0) text(ctx, `Best score: ${state.best}`, VIEW_W / 2, 400, 15, GOLD, 'center', true);
-    text(ctx, 'WASD / arrows — thrust    E — scan    M — mine    Space / click — fire    F — dock    Q — star map    L — log', VIEW_W / 2, 480, 14, MUTED, 'center');
+    text(ctx, 'WASD / arrows — thrust    E — scan    M — mine    Space / click — fire    F — dock    Q — star map    L — log    R — factions', VIEW_W / 2, 480, 14, MUTED, 'center');
     text(ctx, 'Fuel is life: every jump and every burn spends it. Stations sell fuel, buy cargo, and post missions.', VIEW_W / 2, 510, 14, MUTED, 'center');
-    text(ctx, '12 star systems · 37 bodies · 12 missions · 5 ranks · pirates, flares, derelicts and one Grand Survey', VIEW_W / 2, 560, 13, ACCENT, 'center');
+    text(ctx, '24 star systems · 73 bodies · 24 missions · 8 ranks · 3 factions · 6 ship systems · 12 travel events', VIEW_W / 2, 560, 13, ACCENT, 'center');
     button('start', VIEW_W / 2 - 130, 600, 260, 44, 'BEGIN THE SURVEY', { hover: ui.mouse, bold: true });
   }
 
@@ -377,7 +377,7 @@ export function createRenderer(canvas) {
       const p = mapToScreen(s.x, s.y);
       ctx.beginPath(); ctx.moveTo(hp.x, hp.y); ctx.lineTo(p.x, p.y); ctx.stroke();
     }
-    for (const s of SYSTEMS) {
+    SYSTEMS.forEach((s, i) => {
       const p = mapToScreen(s.x, s.y);
       const st = state.systems[s.id];
       const isHere = s.id === state.systemId;
@@ -401,11 +401,16 @@ export function createRenderer(canvas) {
         ctx.beginPath(); ctx.arc(p.x, p.y, 21, 0, Math.PI * 2); ctx.stroke();
         ctx.setLineDash([]);
       }
-      if (charted) text(ctx, '✓', p.x + 12, p.y - 18, 13, GOOD, 'left', true);
-      else if (st.visited) text(ctx, '◐', p.x + 12, p.y - 18, 12, MUTED, 'left', true);
-      text(ctx, s.name, p.x, p.y + 14, 13, isSel ? ACCENT : TEXT, 'center', isSel || isHere);
-      renderer.buttons.push({ id: `system:${s.id}`, x: p.x - 46, y: p.y - 26, w: 92, h: 52 });
-    }
+      // With 24 systems the map is crowded: alternate the label above and
+      // below the star so neighbouring names do not collide.
+      const labelAbove = i % 2 === 1;
+      const mark = charted ? '✓' : st.visited ? '◐' : '';
+      if (mark) {
+        text(ctx, mark, p.x + 13, labelAbove ? p.y + 2 : p.y - 20, 12, charted ? GOOD : MUTED, 'left', true);
+      }
+      text(ctx, s.name, p.x, labelAbove ? p.y - 28 : p.y + 14, 12, isSel ? ACCENT : TEXT, 'center', isSel || isHere);
+      renderer.buttons.push({ id: `system:${s.id}`, x: p.x - 46, y: p.y - 28, w: 92, h: 56 });
+    });
     // Info panel for the selected system.
     const sel = systemById(state.selectedSystem);
     const selState = state.systems[sel.id];
@@ -421,7 +426,11 @@ export function createRenderer(canvas) {
       hover: ui.mouse, disabled: !canJump, bold: true,
     });
     button('fly', 1010, 640, 180, 44, 'FLY CURRENT SYSTEM', { hover: ui.mouse, bold: true });
-    text(ctx, `Jump: ${cost} fuel · ${(ui.travelDays(state.systemId, sel.id)).toFixed(1)} days`, 1210, 618, 12, MUTED, 'right');
+    // Jump cost line sits ABOVE the button row: at y=618 it collided with the
+    // FACTIONS button (1010..1190, 596..632), which painted over all but the
+    // tail ("…ays"). Right-aligned at the buttons' right edge, clear of them.
+    text(ctx, `Jump: ${cost} fuel · ${(ui.travelDays(state.systemId, sel.id)).toFixed(1)} days`, 1190, 580, 12, MUTED, 'right');
+    button('factions', 1010, 596, 180, 36, 'FACTIONS [R]', { hover: ui.mouse });
     // Stranded on the map with no affordable jump: the rescue tug is the way out.
     let cheapest = Infinity;
     for (const s of SYSTEMS) {
@@ -522,26 +531,41 @@ export function createRenderer(canvas) {
     button('map', 1090, 646, 170, 32, 'STAR MAP [Q]', { hover: ui.mouse });
   }
 
+  // Why a mission cannot be taken yet, or '' when it can.
+  function missionLock(state, m) {
+    if (m.requires && state.missions[m.requires] !== 'done') {
+      const prev = MISSIONS.find((x) => x.id === m.requires);
+      return `NEEDS: ${prev ? prev.title : m.requires}`;
+    }
+    if (m.needsStanding) {
+      for (const [f, need] of Object.entries(m.needsStanding)) {
+        if ((state.rep[f] || 0) < need) return `NEEDS ${factionById(f).name} ${need}`;
+      }
+    }
+    return '';
+  }
+
   function drawStation(state, ui) {
     const st = systemById(state.systemId).bodies.find((b) => b.id === state.dockedStation);
     text(ctx, st ? st.name.toUpperCase() : 'STATION', 40, 58, 22, GOLD, 'left', true);
     text(ctx, 'Refuel, repair, sell the hold, fit upgrades, and take work from the board.', 40, 86, 13, MUTED, 'left');
+    const price = ui.fuelPrice ? ui.fuelPrice() : FUEL_PRICE;
     // Left: services.
     ctx.fillStyle = PANEL; ctx.strokeStyle = PANEL_EDGE;
     roundRect(ctx, 40, 110, 560, 250, 10); ctx.fill(); ctx.stroke();
     text(ctx, 'SERVICES', 60, 126, 15, ACCENT, 'left', true);
-    text(ctx, `Fuel ${Math.floor(state.fuel)}/100 — ${FUEL_PRICE} credits a unit`, 60, 156, 14, TEXT, 'left');
-    button('fuel10', 60, 178, 120, 32, '+10 FUEL', { hover: ui.mouse, disabled: state.credits < 20 || state.fuel >= 100 });
-    button('fuelFull', 190, 178, 120, 32, 'FILL TANK', { hover: ui.mouse, disabled: state.credits < 2 || state.fuel >= 100 });
-    text(ctx, `Hull ${Math.floor(state.hull)}/100 — 1 credit per 2 hull`, 60, 226, 14, TEXT, 'left');
-    button('repair', 60, 248, 120, 32, 'REPAIR ALL', { hover: ui.mouse, disabled: state.credits < 1 || state.hull >= 100 });
+    text(ctx, `Fuel ${Math.floor(state.fuel)}/100 — ${price} credit${price === 1 ? '' : 's'} a unit${state.rep.miners >= 3 ? ' (Free Miners discount)' : ''}`, 60, 156, 14, TEXT, 'left');
+    button('fuel10', 60, 178, 120, 32, '+10 FUEL', { hover: ui.mouse, disabled: state.credits < price * 10 || state.fuel >= 100 });
+    button('fuelFull', 190, 178, 120, 32, 'FILL TANK', { hover: ui.mouse, disabled: state.credits < price || state.fuel >= 100 });
+    text(ctx, `Hull ${Math.floor(state.hull)}/${state.hullMax} — 1 credit per 2 hull`, 60, 226, 14, TEXT, 'left');
+    button('repair', 60, 248, 120, 32, 'REPAIR ALL', { hover: ui.mouse, disabled: state.credits < 1 || state.hull >= state.hullMax });
     const used = Object.values(state.cargo).reduce((a, b) => a + b, 0);
     const value = Object.entries(state.cargo).reduce((a, [k, n]) => a + n * PRICES[k], 0);
     text(ctx, `Cargo hold: ${used}/${state.cargoMax} units — worth ${value} credits`, 60, 296, 14, TEXT, 'left');
     button('sell', 60, 318, 160, 32, `SELL ALL (+${value})`, { hover: ui.mouse, disabled: value <= 0, bold: true });
-    // Upgrades.
+    // Upgrades: six systems now, so the panel runs taller.
     ctx.fillStyle = PANEL; ctx.strokeStyle = PANEL_EDGE;
-    roundRect(ctx, 620, 110, 620, 250, 10); ctx.fill(); ctx.stroke();
+    roundRect(ctx, 620, 110, 620, 290, 10); ctx.fill(); ctx.stroke();
     text(ctx, 'SHIP UPGRADES', 640, 126, 15, ACCENT, 'left', true);
     let uy = 152;
     for (const [key, up] of Object.entries(ui.upgrades)) {
@@ -549,28 +573,32 @@ export function createRenderer(canvas) {
       const maxed = level >= 3;
       const cost = maxed ? 0 : up.costs[level];
       text(ctx, `${up.name} Mk ${level}`, 640, uy, 14, TEXT, 'left', true);
-      text(ctx, up.blurb, 780, uy, 12, MUTED, 'left');
+      text(ctx, up.blurb, 800, uy, 12, MUTED, 'left');
       button(`up:${key}`, 1080, uy - 4, 140, 28, maxed ? 'MAXED' : `BUY Mk ${level + 1} — ${cost}`, {
         hover: ui.mouse, disabled: maxed || state.credits < cost,
       });
-      uy += 44;
+      uy += 40;
     }
     // Mission board.
     ctx.fillStyle = PANEL; ctx.strokeStyle = PANEL_EDGE;
-    roundRect(ctx, 40, 380, 1200, 250, 10); ctx.fill(); ctx.stroke();
-    text(ctx, 'MISSION BOARD', 60, 396, 15, ACCENT, 'left', true);
+    roundRect(ctx, 40, 412, 1200, 224, 10); ctx.fill(); ctx.stroke();
+    text(ctx, 'MISSION BOARD', 60, 428, 15, ACCENT, 'left', true);
     const active = MISSIONS.filter((m) => state.missions[m.id] === 'active');
     const avail = MISSIONS.filter((m) => state.missions[m.id] === 'available');
     const done = MISSIONS.filter((m) => state.missions[m.id] === 'done');
-    text(ctx, `Active ${active.length} · Available ${avail.length} · Done ${done.length}`, 220, 398, 12, MUTED, 'left');
-    let my = 424;
+    text(ctx, `Active ${active.length} · Available ${avail.length} · Done ${done.length} · Factions pay +25% at standing 3`, 220, 430, 12, MUTED, 'left');
+    let my = 456;
     const shown = [...active, ...avail].slice(0, 5);
     for (const m of shown) {
       const status = state.missions[m.id];
+      const lock = status === 'available' ? missionLock(state, m) : '';
       text(ctx, m.title, 60, my, 14, status === 'active' ? GOLD : TEXT, 'left', true);
-      text(ctx, m.blurb, 260, my, 12, MUTED, 'left');
+      text(ctx, m.faction ? `[${factionById(m.faction).name}] ` : '', 250, my, 11, ACCENT, 'left');
+      text(ctx, m.blurb, 420, my, 12, MUTED, 'left');
       text(ctx, `${m.reward} cr`, 1060, my, 13, GOLD, 'left', true);
-      if (status === 'available') {
+      if (status === 'available' && lock) {
+        text(ctx, lock, 1140, my, 11, BAD, 'left', true);
+      } else if (status === 'available') {
         button(`mission:${m.id}`, 1140, my - 4, 90, 26, 'ACCEPT', { hover: ui.mouse });
       } else if (m.kind === 'deliver') {
         const ready = state.cargo[m.res] >= m.n;
@@ -580,10 +608,11 @@ export function createRenderer(canvas) {
       } else {
         text(ctx, 'IN PROGRESS', 1140, my, 12, ACCENT, 'left', true);
       }
-      my += 36;
+      my += 34;
     }
     if (shown.length === 0) text(ctx, 'No missions left. The board is clear — the Grand Survey is done.', 60, my, 13, GOOD, 'left');
     button('undock', 40, 646, 220, 40, 'UNDOCK — BACK TO SPACE', { hover: ui.mouse, bold: true });
+    button('factions', 1020, 646, 220, 40, 'FACTIONS [R]', { hover: ui.mouse });
     text(ctx, 'Tip: scan everything, sell often, and keep fuel above a quarter tank.', 280, 658, 12, MUTED, 'left');
   }
 
@@ -593,12 +622,13 @@ export function createRenderer(canvas) {
     ctx.fillStyle = PANEL; ctx.strokeStyle = PANEL_EDGE;
     roundRect(ctx, 700, 60, 540, 600, 10); ctx.fill(); ctx.stroke();
     text(ctx, 'DISCOVERY LOG', 724, 76, 18, GOLD, 'left', true);
-    text(ctx, `${state.discoveries} discoveries · ${state.systemsCharted}/12 systems charted · ${state.kills} pirates down`, 724, 104, 12, MUTED, 'left');
+    text(ctx, `${state.discoveries} discoveries · ${state.systemsCharted}/24 systems charted · ${state.kills} pirates down`, 724, 104, 12, MUTED, 'left');
     const active = MISSIONS.filter((m) => state.missions[m.id] === 'active');
     text(ctx, `Missions active: ${active.map((m) => m.title).join(', ') || 'none'}`, 724, 124, 12, ACCENT, 'left');
-    let y = 150;
+    text(ctx, `Standing: Survey ${state.rep.survey} · Miners ${state.rep.miners} · Choir ${state.rep.choir}`, 724, 142, 12, GOLD, 'left');
+    let y = 168;
     ctx.save();
-    ctx.beginPath(); ctx.rect(716, 146, 508, 500); ctx.clip();
+    ctx.beginPath(); ctx.rect(716, 164, 508, 480); ctx.clip();
     for (const entry of state.log) {
       if (y > 630) break;
       const line = `Day ${Math.floor(entry.day)} — ${entry.text}`;
@@ -606,6 +636,30 @@ export function createRenderer(canvas) {
     }
     ctx.restore();
     text(ctx, 'L or click outside to close', 724, 636, 12, MUTED, 'left');
+  }
+
+  // ---- faction / reputation panel ----
+  function drawFactions(state) {
+    ctx.fillStyle = 'rgba(3, 6, 14, 0.72)';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.fillStyle = PANEL; ctx.strokeStyle = GOLD;
+    roundRect(ctx, 340, 110, 600, 440, 12); ctx.fill(); ctx.stroke();
+    text(ctx, 'FACTIONS OF THE SURVEY', 640, 134, 20, GOLD, 'center', true);
+    text(ctx, 'Finish a faction’s missions to earn its standing. Standing pays.', 640, 164, 13, MUTED, 'center');
+    let y = 200;
+    for (const f of FACTIONS) {
+      const standing = state.rep[f.id] || 0;
+      const done = MISSIONS.filter((m) => m.faction === f.id && state.missions[m.id] === 'done').length;
+      const total = MISSIONS.filter((m) => m.faction === f.id).length;
+      text(ctx, f.name, 380, y, 16, ACCENT, 'left', true);
+      text(ctx, `Standing ${standing}`, 820, y, 16, standing >= 3 ? GOOD : GOLD, 'right', true);
+      text(ctx, f.blurb, 380, y + 24, 13, TEXT, 'left');
+      text(ctx, f.perk, 380, y + 46, 12, standing >= 3 ? GOOD : MUTED, 'left');
+      text(ctx, `Missions done: ${done}/${total}${standing >= 3 ? ' · bonus active' : ''}`, 380, y + 68, 12, MUTED, 'left');
+      y += 104;
+    }
+    text(ctx, 'At standing 3 a faction’s missions pay +25% on top of their perk.', 640, y + 8, 12, GOLD, 'center');
+    text(ctx, 'R or click outside to close', 640, 516, 12, MUTED, 'center');
   }
 
   function drawEvent(state, ui) {
@@ -627,7 +681,7 @@ export function createRenderer(canvas) {
     drawBackground(renderer.time);
     text(ctx, 'SHIP LOST', VIEW_W / 2, 180, 56, BAD, 'center', true);
     wrapText(ctx, state.gameOverReason, VIEW_W / 2 - 300, 260, 600, 16, TEXT, 22);
-    text(ctx, `Score ${state.score} · ${state.discoveries} discoveries · ${state.systemsCharted}/12 systems charted · Day ${Math.floor(state.day)}`, VIEW_W / 2, 360, 15, MUTED, 'center');
+    text(ctx, `Score ${state.score} · ${state.discoveries} discoveries · ${state.systemsCharted}/24 systems charted · Day ${Math.floor(state.day)}`, VIEW_W / 2, 360, 15, MUTED, 'center');
     text(ctx, `Best score: ${state.best}`, VIEW_W / 2, 392, 15, GOLD, 'center');
     button('restart', VIEW_W / 2 - 110, 440, 220, 44, 'FLY AGAIN [ENTER]', { hover: ui.mouse, bold: true });
   }
@@ -636,7 +690,7 @@ export function createRenderer(canvas) {
     drawBackground(renderer.time);
     text(ctx, 'VOIDFARER', VIEW_W / 2, 150, 56, GOLD, 'center', true);
     text(ctx, 'THE GRAND SURVEY IS COMPLETE', VIEW_W / 2, 220, 24, ACCENT, 'center', true);
-    text(ctx, 'All twelve systems charted. Every world, every anomaly, every whisper — logged.', VIEW_W / 2, 262, 15, TEXT, 'center');
+    text(ctx, 'All twenty-four systems charted. Every world, every anomaly, every whisper — logged.', VIEW_W / 2, 262, 15, TEXT, 'center');
     text(ctx, 'The Kestrel comes home with the finest charts the survey has ever seen.', VIEW_W / 2, 288, 15, TEXT, 'center');
     text(ctx, `Final score ${state.score} · ${state.discoveries} discoveries · ${MISSIONS.filter((m) => state.missions[m.id] === 'done').length} missions done · Day ${Math.floor(state.day)}`, VIEW_W / 2, 350, 15, MUTED, 'center');
     text(ctx, `Best score: ${state.best}`, VIEW_W / 2, 382, 15, GOLD, 'center');
@@ -654,6 +708,7 @@ export function createRenderer(canvas) {
     else if (state.screen === SCREEN_OVER) drawOver(state, ui);
     else if (state.screen === SCREEN_WIN) drawWin(state, ui);
     if (ui.showLog && state.screen !== SCREEN_TITLE) drawLog(state);
+    if (ui.showFactions && state.screen !== SCREEN_TITLE) drawFactions(state);
     if (ui.paused && state.screen !== SCREEN_TITLE) {
       ctx.fillStyle = 'rgba(3, 6, 14, 0.6)';
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);

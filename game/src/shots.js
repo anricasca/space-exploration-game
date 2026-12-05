@@ -1,4 +1,4 @@
-// Voidfarer — the autopilot and the staged screenshot scenes. The autopilot
+// Voidfarer v2 — the autopilot and the staged screenshot scenes. The autopilot
 // plays the real game through the real inputs and the real world methods
 // (travel, dock, trade, missions), so a staged frame is what a short game
 // really looks like and the same seed always gives the same frame. The test
@@ -8,7 +8,8 @@ import { STEP } from './config.js';
 import { MISSIONS, SYSTEMS, systemById } from './data.js';
 import { SCREEN_MAP, SCREEN_STATION, SCREEN_SYSTEM, SCREEN_TITLE } from './render.js';
 
-const STATION_SYSTEMS = ['hearthgate', 'sable', 'tressa', 'aurelia'];
+// Every system with a station: the autopilot's refuel stops.
+const STATION_SYSTEMS = ['hearthgate', 'sable', 'tressa', 'aurelia', 'halcyon', 'ostara'];
 
 function mapDist(a, b) {
   return Math.hypot(systemById(a).x - systemById(b).x, systemById(a).y - systemById(b).y);
@@ -58,13 +59,66 @@ export function createAutopilot(world) {
       if (s.missions[m.id] === 'available') world.acceptMission(m.id);
       if (m.kind === 'deliver' && s.missions[m.id] === 'active') world.turnInDeliver(m.id);
     }
-    world.sellCargo();
+    // Hold back cargo an active delivery still needs, so it is not sold
+    // before the captain can carry enough of it.
+    const keep = [];
+    for (const m of MISSIONS) {
+      if (m.kind === 'deliver' && s.missions[m.id] === 'active' && s.cargo[m.res] < m.n) {
+        if (!keep.includes(m.res)) keep.push(m.res);
+      }
+    }
+    world.sellCargo(keep);
     world.buyFuel(100);
-    if (s.hull < 80) world.repair(100);
-    // Upgrades in priority order: engine, scanner, cargo, shields.
-    for (const key of ['engine', 'scanner', 'cargo', 'shields']) {
+    if (s.hull < s.hullMax * 0.8) world.repair(100);
+    // Upgrades in priority order: engine, scanner, cargo, mining, hull, shields.
+    for (const key of ['engine', 'scanner', 'cargo', 'mining', 'hull', 'shields']) {
       if (s.upgrades[key] < 3) world.buyUpgrade(key);
     }
+  }
+
+  // A chain step (or standing-gated job) that just unlocked but has not been
+  // accepted yet: the pilot detours to a station to take it before the survey
+  // ends, or the Grand Survey can win with a chain step still on the board.
+  function hasUnlockableMission() {
+    const s = world.state;
+    for (const m of MISSIONS) {
+      if (s.missions[m.id] !== 'available') continue;
+      if (m.requires && s.missions[m.requires] !== 'done') continue;
+      if (m.needsStanding) {
+        let ok = true;
+        for (const [f, need] of Object.entries(m.needsStanding)) {
+          if ((s.rep[f] || 0) < need) ok = false;
+        }
+        if (!ok) continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // Resources an active mission still needs: the pilot seeks bodies that hold them.
+  function neededResources() {
+    const s = world.state;
+    const need = new Set();
+    for (const m of MISSIONS) {
+      if (s.missions[m.id] !== 'active') continue;
+      if (m.kind === 'deliver' && s.cargo[m.res] < m.n) need.add(m.res);
+      if (m.kind === 'mine' && s.mined[m.res] < m.n) need.add(m.res);
+    }
+    return need;
+  }
+
+  // Bodies an active mission points at by name (scan / rescue / relic jobs).
+  function missionTargetBodies() {
+    const s = world.state;
+    const targets = new Set();
+    for (const m of MISSIONS) {
+      if (s.missions[m.id] !== 'active') continue;
+      if ((m.kind === 'scan' || m.kind === 'rescue' || m.kind === 'relic') && m.body) {
+        targets.add(m.body);
+      }
+    }
+    return targets;
   }
 
   function resolveEventChoice() {
@@ -83,18 +137,30 @@ export function createAutopilot(world) {
     else if (ev.id === 'trader') pick = s.credits > 100 ? byEffect('buyFuel') : byEffect('leave');
     else if (ev.id === 'anomaly-ping') pick = byEffect('follow');
     else if (ev.id === 'shower') pick = s.hull > 60 ? byEffect('push') : byEffect('weave');
+    else if (ev.id === 'stowaway') pick = byEffect('harbour');
+    else if (ev.id === 'derelict-ai') pick = byEffect('wake');
+    else if (ev.id === 'black-market') {
+      if (s.credits > 250 && byEffect('buyDark') >= 0) pick = byEffect('buyDark');
+      else if (s.credits > 200 && byEffect('buyAlloy') >= 0) pick = byEffect('buyAlloy');
+      else pick = byEffect('leave');
+    } else if (ev.id === 'wormhole') pick = byEffect('rideHole');
+    else if (ev.id === 'distress') pick = s.fuel > 30 ? byEffect('answer') : byEffect('leave');
+    else if (ev.id === 'comet') pick = byEffect('harvest');
     if (pick < 0) pick = 0;
     world.resolveEvent(pick);
   }
 
   // Steer the ship toward a point: desired velocity, then the keys that
-  // produce it. Returns true when close enough to stop.
-  function steer(input, tx, ty, arriveDist) {
+  // produce it. Returns true when close enough to stop. `maxSpeed` caps the
+  // approach: a slow approach through an asteroid field keeps rock impacts
+  // below the speed that hurts, so the pilot does not fly into the rocks
+  // at full thrust and die on the way to a mine.
+  function steer(input, tx, ty, arriveDist, maxSpeed = 300) {
     const s = world.state;
     const dx = tx - s.ship.x, dy = ty - s.ship.y;
     const d = Math.hypot(dx, dy);
     if (d < arriveDist) return true;
-    const want = Math.min(300, d * 1.2);
+    const want = Math.min(maxSpeed, d * 1.2);
     const wvx = (dx / d) * want, wvy = (dy / d) * want;
     const ax = (wvx - s.ship.vx) * 2.2;
     const ay = (wvy - s.ship.vy) * 2.2;
@@ -110,6 +176,16 @@ export function createAutopilot(world) {
     if (s.screen === SCREEN_TITLE) { world.startGame(); return; }
 
     if (s.screen === SCREEN_MAP) {
+      // A chain step that just unlocked: detour to a station to accept it
+      // before the survey ends, or it stays on the board when the game wins.
+      if (hasUnlockableMission()) {
+        const station = nearestStationSystem(s.systemId);
+        if (station !== s.systemId && s.fuel >= world.fuelCost(s.systemId, station) + 5) {
+          world.travel(station);
+          return;
+        }
+        if (station === s.systemId) { s.screen = 'system'; return; }
+      }
       // Refuel stop first when the tank cannot reach the next target.
       const target = nearestUnchartedSystem(s.systemId);
       if (!target) {
@@ -196,7 +272,11 @@ export function createAutopilot(world) {
     }
 
     // Candidates: unscanned bodies first (to scan), then scanned bodies
-    // that still hold ore (to mine). Nearest of the best kind wins.
+    // that still hold ore (to mine). Nearest of the best kind wins — except
+    // a body an active mission points at, or one holding a resource an
+    // active mission still needs, which always comes first.
+    const need = neededResources();
+    const targets = missionTargetBodies();
     let target = null, bestScore = Infinity;
     for (const b of sys.bodies) {
       const st = s.systems[s.systemId].bodies[b.id];
@@ -204,13 +284,15 @@ export function createAutopilot(world) {
       if (!st.scanned || mineable) {
         const p = world.bodyPos(b.id);
         const d = Math.hypot(p.x - s.ship.x, p.y - s.ship.y);
-        const score = (st.scanned ? 10000 : 0) + d;
+        let score = (st.scanned ? 10000 : 0) + d;
+        if (targets.has(b.id)) score -= 8000;
+        if (Object.keys(b.res || {}).some((k) => need.has(k))) score -= 5000;
         if (score < bestScore) { bestScore = score; target = { body: b, pos: p, scanned: st.scanned }; }
       }
     }
     if (!target) {
       // System done: if a station is here and we need anything, use it.
-      if (station && (needFuel || cargoFull || s.hull < 80)) {
+      if (station && (needFuel || cargoFull || s.hull < s.hullMax * 0.8)) {
         const p = world.bodyPos(station.id);
         if (steer(input, p.x, p.y, 100)) world.dock();
         return;
@@ -221,16 +303,18 @@ export function createAutopilot(world) {
     }
     const range = world.scanRange();
     const edge = Math.hypot(target.pos.x - s.ship.x, target.pos.y - s.ship.y) - target.body.size;
+    // Asteroid bodies sit inside drifting rock fields: approach them slowly.
+    const approach = target.body.kind === 'asteroid' ? 140 : 300;
     if (!target.scanned) {
       if (edge > range - 25) {
-        steer(input, target.pos.x, target.pos.y, range - 40);
+        steer(input, target.pos.x, target.pos.y, range - 40, approach);
         return;
       }
       input.scan = true;
       return;
     }
     // Scanned already: mine it.
-    if (edge > 80) { steer(input, target.pos.x, target.pos.y, 60); return; }
+    if (edge > 80) { steer(input, target.pos.x, target.pos.y, 60, approach); return; }
     input.mine = true;
   }
 
